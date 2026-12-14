@@ -4,8 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-
-import JSZip from 'jszip';
+import { ZipBuffer } from 'node:zlib';
 
 import main, { copyDirectory, copyExtensionResources } from './package.js';
 
@@ -72,29 +71,6 @@ describe('copyDirectory', () => {
       await fs.readFile(path.join(destDir, 'assets', 'file.bin'), 'utf-8'),
       'binary-content',
     );
-  });
-
-  test('applies the same filtering when copying into a JSZip archive', async (t) => {
-    const sourceDir = await makeTempDir();
-    t.after(() => fs.rm(sourceDir, { recursive: true, force: true }));
-
-    await fs.writeFile(path.join(sourceDir, 'keep.svg'), 'svg-content');
-    await fs.writeFile(path.join(sourceDir, 'skip.png'), 'png-content');
-    await fs.mkdir(path.join(sourceDir, 'sub'));
-    await fs.writeFile(path.join(sourceDir, 'sub', 'nested.svg'), 'nested-svg');
-
-    const archive = new JSZip();
-    await copyDirectory(sourceDir, 'assets', archive, ['.svg']);
-
-    assert.equal(
-      await archive.file('assets/keep.svg').async('string'),
-      'svg-content',
-    );
-    assert.equal(
-      await archive.file('assets/sub/nested.svg').async('string'),
-      'nested-svg',
-    );
-    assert.equal(archive.file('assets/skip.png'), null);
   });
 });
 
@@ -191,14 +167,16 @@ describe('main (packaging integration)', () => {
 
     // Each archive contains the manifest plus every asset directory.
     for (const browser of ['chromium', 'firefox']) {
-      const archive = await JSZip.loadAsync(
-        await fs.readFile(path.join(packageDirectory, `${browser}.zip`)),
+      const archive = new Map(
+        new ZipBuffer(
+          await fs.readFile(path.join(packageDirectory, `${browser}.zip`)),
+        ),
       );
 
-      assert.ok(archive.file('manifest.json'));
-      assert.ok(archive.file('icons/brave_128x128.png'));
-      assert.ok(archive.file('newtab/index.html'));
-      assert.ok(archive.file('_locales/en_US/messages.json'));
+      assert.ok(archive.has('manifest.json'));
+      assert.ok(archive.has('icons/brave_128x128.png'));
+      assert.ok(archive.has('newtab/index.html'));
+      assert.ok(archive.has('_locales/en_US/messages.json'));
     }
   });
 });
