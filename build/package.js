@@ -1,10 +1,12 @@
 // nodejs dependencies
 import fs from 'node:fs/promises';
+import { createWriteStream } from 'node:fs';
+import { zipFiles } from 'node:zlib';
+import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // third-party dependencies
-import JSZip from 'jszip';
 import stripJSONComments from 'strip-json-comments';
 
 // local dependencies
@@ -67,20 +69,65 @@ export default async function main() {
     await fs.writeFile(manifestPath, manifestContent);
     await copyExtensionResources(basePath, browserDirectory);
 
-    // Create the archive
-    const archive = new JSZip();
+    // Archive the extension directory
     const archivePath = path.join(PACKAGE_DIRECTORY, `${browser}.zip`);
-
-    // Add the manifest and resources to the archive
-    archive.file('manifest.json', manifestContent);
-    await copyExtensionResources(basePath, archive);
-
-    // Write the archive to disk
-    const archiveContent = await archive.generateAsync({ type: 'nodebuffer' });
-    await fs.writeFile(archivePath, archiveContent);
+    const fileCount = await createZip(browserDirectory, archivePath);
+    console.log(`Created ${path.basename(archivePath)} (${fileCount} files)`);
   }
 
   console.log(`Successfully built extension packages for version ${version}`);
+}
+
+/**
+ * Lists every file beneath a directory as [sourcePath, entryName] pairs,
+ * where entryName is the file's path relative to the directory using
+ * forward slashes (as ZIP entry names require). Sorted by entry name so
+ * archives are reproducible regardless of filesystem enumeration order.
+ *
+ * @param {string} rootDir - The directory to list.
+ * @returns {Promise<Array<[string, string]>>}
+ */
+async function listFiles(rootDir) {
+  const entries = await fs.readdir(rootDir, {
+    recursive: true,
+    withFileTypes: true,
+  });
+
+  return entries
+    .filter((entry) => entry.isFile())
+    .map((entry) => {
+      const sourcePath = path.join(entry.parentPath, entry.name);
+      const entryName = path
+        .relative(rootDir, sourcePath)
+        .split(path.sep)
+        .join('/');
+      return [sourcePath, entryName];
+    })
+    .sort(([, a], [, b]) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/**
+ * Creates a ZIP archive containing every file beneath sourceDir. The archive
+ * is written to a temporary file first and renamed into place, so a failed
+ * build never leaves a truncated archive at outputPath.
+ *
+ * @param {string} sourceDir - The directory to archive.
+ * @param {string} outputPath - Where to write the archive.
+ * @returns {Promise<number>} The number of files archived.
+ */
+async function createZip(sourceDir, outputPath) {
+  const files = await listFiles(sourceDir);
+  const tempOutputPath = `${outputPath}.tmp`;
+
+  try {
+    await pipeline(zipFiles(files), createWriteStream(tempOutputPath));
+    await fs.rename(tempOutputPath, outputPath);
+  } catch (error) {
+    await fs.rm(tempOutputPath, { force: true });
+    throw error;
+  }
+
+  return files.length;
 }
 
 export async function copyExtensionResources(source, destination) {
@@ -103,14 +150,14 @@ export async function copyExtensionResources(source, destination) {
  *
  * @param {string} sourceDir - The directory to copy files from.
  * @param {string} destPrefix - The path prefix to use at the destination.
- * @param {JSZip|string} destEntity - The destination entity, which can be a JSZip instance or a directory path.
+ * @param {string} destDir - The destination directory path.
  * @param {string[]|null} [extensions] - If provided, only files ending in one of these extensions are copied (e.g. to exclude design-reference images that live alongside runtime files but shouldn't ship).
  * @returns {Promise<void>} A promise that resolves when the files have been copied.
  */
 export async function copyDirectory(
   sourceDir,
   destPrefix,
-  destEntity,
+  destDir,
   extensions = null,
 ) {
   const entries = await fs.readdir(sourceDir, { withFileTypes: true });
@@ -120,7 +167,7 @@ export async function copyDirectory(
     const resourcePath = path.join(destPrefix, entry.name);
 
     if (entry.isDirectory()) {
-      await copyDirectory(source, resourcePath, destEntity, extensions);
+      await copyDirectory(source, resourcePath, destDir, extensions);
       continue;
     }
 
@@ -128,15 +175,7 @@ export async function copyDirectory(
     if (extensions && !extensions.some((ext) => entry.name.endsWith(ext)))
       continue;
 
-    if (destEntity instanceof JSZip) {
-      destEntity.file(
-        resourcePath.replace(/\\/g, '/'),
-        await fs.readFile(source),
-      );
-      continue;
-    }
-
-    const destination = path.join(destEntity, resourcePath);
+    const destination = path.join(destDir, resourcePath);
     await fs.mkdir(path.dirname(destination), { recursive: true });
     await fs.copyFile(source, destination);
   }
