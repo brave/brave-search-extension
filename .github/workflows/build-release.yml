@@ -91,7 +91,7 @@ jobs:
 
       # Create a new GitHub release with the version tag and attach the built packages
       - name: Create release
-        uses: softprops/action-gh-release@6da8fa9354ddfdc4aeace5fc48d7f679b5214090 # v2.4.1
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           tag_name: ${{ steps.bump-version.outputs.version }}
           generate_release_notes: true
