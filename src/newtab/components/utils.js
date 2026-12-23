@@ -43,7 +43,7 @@ export function replaceDataI18nAttributes(element) {
 
     try {
       ({ key, where } = JSON.parse(el.getAttribute('data-i18n')));
-    } catch (error) {
+    } catch {
       console.warn(
         `Invalid data-i18n attribute: ${el.getAttribute('data-i18n')}`,
       );
