@@ -7,7 +7,7 @@
 # 3. Installs dependencies and runs quality checks (linting and testing)
 # 4. Automatically bumps the patch version (e.g., 1.0.0 -> 1.0.1)
 # 5. Builds the extension packages for distribution
-# 6. Commits the version changes and build artifacts back to the repository
+# 6. Commits the version bump (package.json and package-lock.json) back to the repository
 # 7. Creates a GitHub release with the new version tag and attaches the built packages
 #
 # Triggered on: Manual dispatch only (for controlled releases)
@@ -32,10 +32,8 @@ jobs:
       contents: write
 
     steps:
-      # Checkout the repository code, using the head ref to ensure we're on the right branch
+      # Checkout the repository code at the dispatched ref
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
-        with:
-          ref: ${{ github.head_ref }}
 
       # Set up Node.js environment with version 26.x for building the extension
       - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
@@ -75,14 +73,16 @@ jobs:
       - name: Verify build artifacts
         run: |
           echo "Verifying extension packages were created..."
-          if [ ! -f packages/*.zip ]; then
-            echo "Error: No zip files found in packages directory"
-            exit 1
-          fi
+          for browser in chromium firefox; do
+            if [ ! -f "packages/${browser}.zip" ]; then
+              echo "Error: packages/${browser}.zip was not created"
+              exit 1
+            fi
+          done
           ls -la packages/
           echo "Build verification complete"
 
-      # Commit the version changes and built packages back to the repository
+      # Commit the version bump back to the repository (packages/ is gitignored)
       - name: Commit version bump and build assets
         run: |
           git add package.json package-lock.json
